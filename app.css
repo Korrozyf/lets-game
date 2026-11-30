@@ -92,6 +92,8 @@ h1 { margin-bottom: 12px; font-size: clamp(32px, 5vw, 45px); letter-spacing: -1.
 
 .settings-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 22px; padding: 17px 0 2px; border-top: 1px solid var(--line); }
 .save-status { min-height: 18px; margin: 0; color: #187348; font-size: 13px; font-weight: 650; }
+.save-status[data-type="pending"] { color: var(--muted); }
+.save-status[data-type="error"], .podium-status[data-type="error"] { color: #981d38; }
 .settings-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .site-footer { padding: 28px 0 26px; color: #929aaa; text-align: center; font-size: 12px; }
 
@@ -131,6 +133,8 @@ h1 { margin-bottom: 12px; font-size: clamp(32px, 5vw, 45px); letter-spacing: -1.
 .podium-empty { margin: auto 0; color: #a2a8b4; font-size: 13px; }
 .tie-note { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 17px 0 0; color: var(--muted); font-size: 13px; text-align: center; }
 .podium-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+.podium-status { margin: 12px 0 0; color: var(--muted); font-size: 13px; font-weight: 650; text-align: center; }
+.podium-status:empty { margin: 0; }
 
 @media (max-width: 790px) {
   .editor-fields { grid-template-columns: 1fr 1fr; gap: 15px; }
@@ -229,6 +233,8 @@ h1 { margin-bottom: 12px; font-size: clamp(32px, 5vw, 45px); letter-spacing: -1.
   margin: 0;
 }
 
+.game-page .teams-grid[hidden] { display: none; }
+
 .game-page .team-entry {
   display: flex;
   width: var(--team-tile-size);
@@ -289,7 +295,12 @@ h1 { margin-bottom: 12px; font-size: clamp(32px, 5vw, 45px); letter-spacing: -1.
 
 .game-page .score-value { font-size: var(--score-font-size, 20px); }
 .game-page .game-footer { min-height: 0; flex: 0 0 auto; gap: 10px; margin-top: 0; padding: 6px 0; }
-.game-page .game-hint { font-size: clamp(10px, 1.4vh, 13px); }
+.game-page .game-hint, .game-page .game-status { font-size: clamp(10px, 1.4vh, 13px); }
+.game-page .game-status { margin: 4px 0 0; color: var(--muted); font-weight: 650; }
+.game-page .game-status:empty { margin: 0; }
+.game-page .game-status[data-type="error"] { color: #981d38; }
+.game-review { min-height: 30px; margin-top: 5px; }
+.game-review[hidden] { display: none; }
 .game-page .finish-button { min-width: 180px; min-height: 38px; font-size: 12px; }
 .game-page .site-footer { flex: 0 0 auto; padding: 5px 0 7px; font-size: 10px; line-height: 1.2; }
 .game-page .empty-state { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; align-items: center; justify-content: center; padding: 8px 12px; }

@@ -6,18 +6,35 @@
   const grid = document.querySelector('#teamsGrid');
   const empty = document.querySelector('#emptyGame');
   const finish = document.querySelector('#finishButton');
+  const status = document.querySelector('#gameStatus');
+  const review = document.querySelector('#reviewScores');
   const scoreFormatter = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
-  let state = Core.createDefaultState();
+  const scoreOutputs = new Map();
+  let state;
   let updateQueue = Promise.resolve();
+  let pendingScores = 0;
+  let scoreNeedsReview = false;
+  let checkingScores = false;
+  let finishing = false;
+  let storageChanges = 0;
   let layoutFrame = 0;
 
-  async function readState() {
-    const stored = await api.storage.local.get(Core.STORAGE_KEY);
-    return Core.normalizeState(stored[Core.STORAGE_KEY]);
+  function setStatus(message, type = 'pending') {
+    if (status.textContent === message) return;
+    status.dataset.type = type;
+    status.textContent = message;
+  }
+
+  function updateControls() {
+    finish.disabled = !state?.teams.length || finishing || scoreNeedsReview;
+    review.hidden = !scoreNeedsReview;
+    review.disabled = finishing || checkingScores || pendingScores > 0;
+    review.setAttribute('aria-busy', String(checkingScores));
+    grid.inert = finishing || checkingScores;
   }
 
   function fitTeamsGrid() {
-    if (!state.teams.length || grid.hidden) return;
+    if (!state?.teams.length || grid.hidden) return;
     const { columns, rows } = Core.getGameGridLayout(state.teams.length);
     grid.style.setProperty('--team-columns', columns);
     grid.style.setProperty('--team-rows', rows);
@@ -63,15 +80,15 @@
     });
   }
 
-  function render() {
+  function renderTeams() {
     grid.replaceChildren();
+    scoreOutputs.clear();
     const hasTeams = state.teams.length > 0;
     const { columns, rows } = Core.getGameGridLayout(state.teams.length);
     grid.hidden = !hasTeams;
     grid.style.setProperty('--team-columns', columns);
     grid.style.setProperty('--team-rows', rows);
     empty.hidden = hasTeams;
-    finish.disabled = !hasTeams;
 
     for (const [index, team] of state.teams.entries()) {
       const entry = document.createElement('article');
@@ -107,6 +124,7 @@
       score.textContent = scoreFormatter.format(state.scores[team.id] ?? 0);
       score.setAttribute('aria-label', `Score for ${team.name}`);
       score.setAttribute('aria-live', 'polite');
+      scoreOutputs.set(team.id, score);
       const plus = document.createElement('button');
       plus.className = 'score-button';
       plus.type = 'button';
@@ -121,50 +139,114 @@
     scheduleGridFit();
   }
 
+  function showState(value) {
+    const next = Core.normalizeState(value);
+    const teamsChanged = !state || JSON.stringify(next.teams) !== JSON.stringify(state.teams);
+    if (!state) setStatus('');
+    state = next;
+    if (teamsChanged) {
+      renderTeams();
+    } else {
+      // Leave the buttons (and keyboard focus) in place on score-only updates.
+      for (const [teamId, output] of scoreOutputs) {
+        const text = scoreFormatter.format(state.scores[teamId]);
+        if (output.textContent !== text) output.textContent = text;
+      }
+    }
+    updateControls();
+  }
+
   async function changeScore(teamId, delta) {
+    const changesBefore = storageChanges;
     const response = await api.runtime.sendMessage({
       type: Core.MESSAGE_TYPES.updateScore,
       teamId,
       delta
     });
-    if (!response?.ok) throw new Error(response?.error || 'Could not update game state.');
-    state = Core.normalizeState(response.state);
-    render();
+    if (!response?.ok || !response.state) throw new Error(response?.error || 'Could not confirm the score change.');
+    // An older response must not overwrite a newer storage notification.
+    if (changesBefore === storageChanges) showState(response.state);
   }
 
   grid.addEventListener('click', (event) => {
     const button = event.target.closest('.score-button');
-    if (!button) return;
+    if (!button || !state || finishing || checkingScores) return;
     const teamId = button.dataset.teamId;
     const delta = Number(button.dataset.delta);
-    updateQueue = updateQueue
-      .then(() => changeScore(teamId, delta))
-      .catch((error) => console.error('Could not update the score', error));
-  });
-
-  finish.addEventListener('click', () => {
-    if (state.teams.length) window.location.assign('podium.html');
-  });
-
-  if (api.storage.onChanged) {
-    api.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName !== 'local' || !changes[Core.STORAGE_KEY]) return;
-      state = Core.normalizeState(changes[Core.STORAGE_KEY].newValue);
-      render();
+    pendingScores += 1;
+    updateControls();
+    updateQueue = updateQueue.then(async () => {
+      try {
+        await changeScore(teamId, delta);
+      } catch (error) {
+        console.error('Could not confirm a score change', error);
+        // Never retry a delta automatically: the write could have succeeded before its reply was lost.
+        scoreNeedsReview = true;
+        setStatus('A score change was not confirmed. Check the displayed scores and correct them if needed before continuing.', 'error');
+      } finally {
+        pendingScores -= 1;
+        updateControls();
+      }
     });
-  }
+  });
+
+  review.addEventListener('click', async () => {
+    if (review.disabled || !scoreNeedsReview) return;
+    const reviewed = JSON.stringify(state);
+    const changesBefore = storageChanges;
+    checkingScores = true;
+    updateControls();
+    try {
+      const stored = await api.storage.local.get(Core.STORAGE_KEY);
+      if (changesBefore === storageChanges) showState(stored[Core.STORAGE_KEY]);
+      if (pendingScores || JSON.stringify(state) !== reviewed) {
+        setStatus('The scoreboard changed. Check the updated scores before continuing.', 'error');
+      } else {
+        scoreNeedsReview = false;
+        setStatus('');
+      }
+    } catch (error) {
+      console.error('Could not verify the saved scores', error);
+      setStatus('Could not verify the saved scores. Try again before continuing.', 'error');
+    } finally {
+      checkingScores = false;
+      updateControls();
+      if (!finish.disabled) finish.focus();
+      else if (!review.disabled) review.focus();
+    }
+  });
+
+  finish.addEventListener('click', async () => {
+    if (finish.disabled) return;
+    finishing = true;
+    updateControls();
+    if (pendingScores) setStatus('Saving scores before opening the podium…');
+    await updateQueue;
+    if (!scoreNeedsReview && state.teams.length) {
+      window.location.assign('podium.html');
+      return;
+    }
+    finishing = false;
+    updateControls();
+    if (scoreNeedsReview) review.focus();
+    else setStatus('No teams are available for the podium.', 'error');
+  });
+
+  api.storage.onChanged?.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !changes[Core.STORAGE_KEY]) return;
+    storageChanges += 1;
+    showState(changes[Core.STORAGE_KEY].newValue);
+  });
 
   if (typeof ResizeObserver === 'function') {
     new ResizeObserver(scheduleGridFit).observe(grid);
   }
   window.addEventListener('resize', scheduleGridFit, { passive: true });
 
-  readState().then((nextState) => {
-    state = nextState;
-    render();
+  api.storage.local.get(Core.STORAGE_KEY).then((stored) => {
+    if (!state) showState(stored[Core.STORAGE_KEY]);
   }).catch((error) => {
     console.error('Could not load the game', error);
-    state = { teams: [], scores: {} };
-    render();
+    if (!state) setStatus('Could not load scores. Reload this page to try again.', 'error');
   });
 })();

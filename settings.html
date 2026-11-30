@@ -21,7 +21,7 @@
 
     <main>
       <div class="settings-reset-row">
-        <button id="resetButton" class="button button-danger" type="button">
+        <button id="resetButton" class="button button-danger" type="button" disabled>
           <span aria-hidden="true">↺</span> Reset settings
         </button>
       </div>
@@ -38,7 +38,7 @@
             <h2 id="teamSectionTitle">Your game</h2>
             <p class="section-subtitle"><span id="teamCount">0 teams</span> · your choices are saved on this device</p>
           </div>
-          <button id="addTeamButton" class="button button-secondary" type="button">
+          <button id="addTeamButton" class="button button-secondary" type="button" disabled>
             <span aria-hidden="true">＋</span> Add a team
           </button>
         </div>
@@ -47,10 +47,10 @@
       </section>
 
       <div class="settings-footer">
-        <p id="saveStatus" class="save-status" role="status" aria-live="polite"></p>
+        <p id="saveStatus" class="save-status" role="status">Loading team settings…</p>
         <div class="settings-actions">
-          <button id="saveButton" class="button button-secondary" type="button">Save settings</button>
-          <button id="startButton" class="button button-primary" type="button">
+          <button id="saveButton" class="button button-secondary" type="button" disabled>Save settings</button>
+          <button id="startButton" class="button button-primary" type="button" disabled>
             Start a new game <span aria-hidden="true">→</span>
           </button>
         </div>

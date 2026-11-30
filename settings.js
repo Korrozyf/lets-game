@@ -13,6 +13,8 @@
     status: document.querySelector('#saveStatus')
   };
   let teams = [];
+  let teamsRevision = null;
+  let conflicted = false;
   let busy = false;
 
   const makeElement = (tag, className, text) => {
@@ -27,25 +29,42 @@
     elements.status.dataset.type = type;
   }
 
-  async function readState() {
-    const stored = await api.storage.local.get(Core.STORAGE_KEY);
-    return Core.normalizeState(stored[Core.STORAGE_KEY]);
+  function setPending(message) {
+    if (!conflicted) setStatus(message, 'pending');
   }
 
-  async function mutateState(message) {
-    const response = await api.runtime.sendMessage(message);
-    if (!response?.ok) throw new Error(response?.error || 'Could not update game state.');
-    return Core.normalizeState(response.state);
+  function canWrite() {
+    return teamsRevision !== null && !busy && !conflicted;
   }
 
-  async function saveState(resetScores = false) {
-    const state = await mutateState({
-      type: Core.MESSAGE_TYPES.saveTeams,
-      teams,
-      resetScores
-    });
+  function acceptState(value) {
+    const state = Core.normalizeState(value);
     teams = state.teams;
-    return state;
+    teamsRevision = state.teamsRevision;
+    renderTeams();
+  }
+
+  async function submit(message, success, failure) {
+    busy = true;
+    updateControls();
+    setStatus('Saving team settings…', 'pending');
+    try {
+      const response = await api.runtime.sendMessage({ ...message, teamsRevision });
+      if (!response?.ok) {
+        conflicted = response?.code === 'team-conflict';
+        setStatus(response?.code ? response.error : failure, 'error');
+        return;
+      }
+      if (!response.state) throw new Error('The write was not confirmed.');
+      acceptState(response.state);
+      success();
+    } catch (error) {
+      console.error(failure, error);
+      setStatus(failure, 'error');
+    } finally {
+      busy = false;
+      updateControls();
+    }
   }
 
   function makeTeamCard(team, index) {
@@ -66,7 +85,7 @@
     remove.addEventListener('click', () => {
       teams = teams.filter((item) => item.id !== team.id);
       renderTeams();
-      setStatus('Removal pending. Save to apply your changes.', 'pending');
+      setPending('Removal pending. Save to apply your changes.');
     });
     head.append(title, remove);
 
@@ -101,22 +120,37 @@
     suggestionMenu.setAttribute('aria-label', 'Suggested team names');
     suggestionMenu.hidden = true;
 
+    function availableNames() {
+      return Core.getAlternativeNames(input.value, teams.filter((item) => item !== team).map((item) => item.name));
+    }
+
     function renderNameOptions() {
-      const options = Core.getAlternativeNames(input.value).map((name) => {
+      const options = availableNames().map((name) => {
         const option = makeElement('button', 'name-suggestion', name);
         option.type = 'button';
         option.setAttribute('role', 'option');
         option.setAttribute('aria-selected', 'false');
         option.addEventListener('click', () => {
+          if (!availableNames().includes(name)) {
+            renderNameOptions();
+            input.focus();
+            return;
+          }
           team.name = name;
           input.value = name;
           remove.setAttribute('aria-label', `Remove team ${team.name || index + 1}`);
           setSuggestionsOpen(false);
           input.focus();
-          setStatus('Changes pending. Save to keep them.', 'pending');
+          setPending('Changes pending. Save to keep them.');
         });
         return option;
       });
+      if (!options.length) {
+        const message = makeElement('span', 'name-suggestion', 'No unused suggestions. You can type a custom name.');
+        message.setAttribute('role', 'option');
+        message.setAttribute('aria-disabled', 'true');
+        options.push(message);
+      }
       suggestionMenu.replaceChildren(...options);
     }
 
@@ -131,13 +165,13 @@
       team.name = input.value;
       remove.setAttribute('aria-label', `Remove team ${team.name || index + 1}`);
       if (!suggestionMenu.hidden) renderNameOptions();
-      setStatus('Changes pending. Save to keep them.', 'pending');
+      setPending('Changes pending. Save to keep them.');
     });
     input.addEventListener('keydown', (event) => {
       if (event.key === 'ArrowDown') {
         event.preventDefault();
         if (suggestionMenu.hidden) setSuggestionsOpen(true);
-        suggestionMenu.querySelector('.name-suggestion')?.focus();
+        suggestionMenu.querySelector('button.name-suggestion')?.focus();
       } else if (event.key === 'Escape' && !suggestionMenu.hidden) {
         setSuggestionsOpen(false);
       }
@@ -169,8 +203,9 @@
       choice.setAttribute('aria-pressed', String(team.emoji === logo.emoji));
       choice.addEventListener('click', () => {
         team.emoji = logo.emoji;
-        renderTeams();
-        setStatus('Changes pending. Save to keep them.', 'pending');
+        preview.textContent = team.emoji;
+        for (const button of logoChoices.children) button.setAttribute('aria-pressed', String(button === choice));
+        setPending('Changes pending. Save to keep them.');
       });
       logoChoices.append(choice);
     }
@@ -194,8 +229,9 @@
       choice.append(swatch, colorName);
       choice.addEventListener('click', () => {
         team.color = color.hex;
-        renderTeams();
-        setStatus('Changes pending. Save to keep them.', 'pending');
+        card.style.setProperty('--team-color', team.color);
+        for (const button of colorChoices.children) button.setAttribute('aria-pressed', String(button === choice));
+        setPending('Changes pending. Save to keep them.');
       });
       colorChoices.append(choice);
     }
@@ -209,96 +245,61 @@
   function renderTeams() {
     elements.teamsList.replaceChildren(...teams.map(makeTeamCard));
     elements.count.textContent = `${teams.length} / ${Core.MAX_TEAMS} team${teams.length === 1 ? '' : 's'}`;
-    elements.start.disabled = teams.length === 0 || busy;
-    elements.reset.disabled = busy;
-    elements.save.disabled = busy;
-    elements.add.disabled = busy || teams.length >= Core.MAX_TEAMS;
+    updateControls();
   }
 
-  function suggestedName() {
-    const names = new Set(teams.map((team) => team.name.trim().toLocaleLowerCase('en-GB')));
-    return Core.NAME_SUGGESTIONS.find((name) => !names.has(name.toLocaleLowerCase('en-GB')))
-      || Core.NAME_SUGGESTIONS[teams.length % Core.NAME_SUGGESTIONS.length];
+  function updateControls() {
+    elements.teamsList.inert = busy;
+    elements.start.disabled = !canWrite() || teams.length === 0;
+    elements.reset.disabled = !canWrite();
+    elements.save.disabled = !canWrite();
+    elements.add.disabled = teamsRevision === null || busy || teams.length >= Core.MAX_TEAMS;
   }
 
   elements.add.addEventListener('click', () => {
-    if (busy || teams.length >= Core.MAX_TEAMS) return;
+    if (elements.add.disabled) return;
     const index = teams.length;
+    const [name] = Core.getAlternativeNames('', teams.map((team) => team.name));
     teams.push({
       id: Core.createId(),
-      name: suggestedName(),
+      name,
       emoji: Core.LOGOS[index % Core.LOGOS.length].emoji,
       color: Core.COLORS[index % Core.COLORS.length].hex
     });
     renderTeams();
-    setStatus('New team added. Save to keep your changes.', 'pending');
+    setPending('New team added. Save to keep your changes.');
     const inputs = elements.teamsList.querySelectorAll('.team-name-input');
     inputs[inputs.length - 1]?.focus();
     inputs[inputs.length - 1]?.select();
   });
 
-  elements.reset.addEventListener('click', async () => {
-    if (busy) return;
-    const confirmed = window.confirm(
+  elements.reset.addEventListener('click', () => {
+    if (!canWrite() || !window.confirm(
       'Remove custom teams and restore the 2 default teams? Scores will also be reset to zero.'
-    );
-    if (!confirmed) return;
-
-    busy = true;
-    renderTeams();
-    try {
-      const state = await mutateState({ type: Core.MESSAGE_TYPES.resetState });
-      teams = state.teams;
-      renderTeams();
-      setStatus('Default setup restored: 2 teams; scores reset to zero.');
-    } catch (error) {
-      console.error('Could not reset team settings', error);
-      setStatus('Could not reset settings. Please try again.', 'error');
-    } finally {
-      busy = false;
-      renderTeams();
-    }
+    )) return;
+    void submit({ type: Core.MESSAGE_TYPES.resetState },
+      () => setStatus('Default setup restored: 2 teams; scores reset to zero.'),
+      'Could not reset settings. Please try again.');
   });
 
-  elements.save.addEventListener('click', async () => {
-    if (busy) return;
-    busy = true;
-    renderTeams();
-    try {
-      await saveState(false);
-      setStatus('Settings saved!');
-    } catch (error) {
-      console.error('Could not save team settings', error);
-      setStatus('Could not save settings. Please try again.', 'error');
-    } finally {
-      busy = false;
-      renderTeams();
-    }
+  elements.save.addEventListener('click', () => {
+    if (!canWrite()) return;
+    void submit({ type: Core.MESSAGE_TYPES.saveTeams, teams },
+      () => setStatus('Settings saved!'), 'Could not save settings. Please try again.');
   });
 
-  elements.start.addEventListener('click', async () => {
-    if (busy || teams.length === 0) return;
-    busy = true;
-    renderTeams();
-    try {
-      await saveState(true);
-      window.location.assign('game.html');
-    } catch (error) {
-      console.error('Could not start the game', error);
-      setStatus('Could not start the game. Check your settings and try again.', 'error');
-      busy = false;
-      renderTeams();
-    }
+  elements.start.addEventListener('click', () => {
+    if (!canWrite() || teams.length === 0) return;
+    void submit({ type: Core.MESSAGE_TYPES.saveTeams, teams, resetScores: true },
+      () => window.location.assign('game.html'), 'Could not start the game. Please try again.');
   });
 
-  (async () => {
-    try {
-      const state = await readState();
-      teams = state.teams;
-      renderTeams();
-    } catch (error) {
-      console.error('Could not load team settings', error);
-      setStatus('Could not read this extension’s settings.', 'error');
-    }
-  })();
+  updateControls();
+  api.storage.local.get(Core.STORAGE_KEY).then((stored) => {
+    acceptState(stored[Core.STORAGE_KEY]);
+    setStatus('');
+  }).catch((error) => {
+    console.error('Could not load team settings', error);
+    setStatus('Could not load team settings. Reload this page to try again.', 'error');
+  });
 })();

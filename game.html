@@ -28,7 +28,7 @@
         <p class="intro-copy">Keep score and cheer on your favourite team.</p>
       </section>
 
-      <section id="teamsGrid" class="teams-grid" aria-label="Teams and scores"></section>
+      <section id="teamsGrid" class="teams-grid" aria-label="Teams and scores" hidden></section>
       <section id="emptyGame" class="empty-state" hidden>
         <span class="empty-emoji" aria-hidden="true">👋</span>
         <h2>No teams yet</h2>
@@ -37,8 +37,12 @@
       </section>
 
       <div class="game-footer">
-        <p class="game-hint"><span aria-hidden="true">💡</span> Scores can go below zero.</p>
-        <button id="finishButton" class="button button-primary finish-button" type="button">
+        <div>
+          <p class="game-hint"><span aria-hidden="true">💡</span> Scores can go below zero.</p>
+          <p id="gameStatus" class="game-status" role="status">Loading scores…</p>
+          <button id="reviewScores" class="button button-secondary game-review" type="button" hidden>Scores checked</button>
+        </div>
+        <button id="finishButton" class="button button-primary finish-button" type="button" disabled>
           Finish game <span aria-hidden="true">🏆</span>
         </button>
       </div>

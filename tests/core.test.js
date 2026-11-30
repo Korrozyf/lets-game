@@ -41,6 +41,23 @@ test('name suggestions show alternatives despite a selected or custom team name'
   assert.deepEqual(Core.getAlternativeNames(''), Core.NAME_SUGGESTIONS);
 });
 
+test('names already taken by other teams are excluded regardless of case or spaces', () => {
+  const taken = ['  the FOXES ', 'The lightning'];
+  assert.deepEqual(Core.getAlternativeNames('the comets', taken), Core.NAME_SUGGESTIONS.slice(3));
+  assert.equal(Core.getDuplicateTeamName([{ name: 'Custom' }, { name: ' custom ' }]), ' custom ');
+});
+
+test('blank names use unused defaults without changing explicitly saved legacy names', () => {
+  const state = Core.normalizeState({ teams: [
+    { id: 'one', name: ' ' }, { id: 'two', name: ' the comets ' }, { id: 'three' },
+    { id: 'four', name: 'The Comets' }
+  ], scores: { two: 5, four: 3 } });
+  assert.deepEqual(state.teams.map(({ name }) => name), ['The Foxes', 'the comets', 'The Lightning', 'The Comets']);
+  assert.deepEqual(state.scores, { one: 0, two: 5, three: 0, four: 3 });
+  assert.equal(state.teamsRevision, 0);
+  assert.equal(Core.normalizeState({ ...state, teamsRevision: 7 }).teamsRevision, 7);
+});
+
 test('the base configuration has two distinct teams at zero', () => {
   const state = Core.createDefaultState();
   assert.equal(state.teams.length, 2);

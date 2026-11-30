@@ -1,0 +1,46 @@
+name: Verify browser packages
+description: Run regression tests, build both archives, and test the exact release packages.
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: '22'
+
+    - name: Test and build both packages
+      shell: bash
+      run: ./tools/build.sh
+
+    - name: Install Chrome for Testing and its matching WebDriver
+      shell: bash
+      run: |
+        # Retail Chrome no longer supports loading an unpacked extension from the command line.
+        curl -fsSL --retry 3 https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json \
+          -o "$RUNNER_TEMP/cft-downloads.json"
+        for binary in chrome chromedriver; do
+          url=$(jq -er --arg binary "$binary" '.channels.Stable.downloads[$binary][] | select(.platform == "linux64").url' "$RUNNER_TEMP/cft-downloads.json")
+          [[ $url == https://storage.googleapis.com/chrome-for-testing-public/* ]]
+          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/$binary.zip"
+          unzip -oq "$RUNNER_TEMP/$binary.zip" -d "$RUNNER_TEMP"
+        done
+
+    - name: Smoke-test the Chromium ZIP
+      shell: bash
+      run: |
+        version=$(node -p 'require("./manifest.json").version')
+        python3 tools/smoke-package.py chromium "dist/lets-game-$version-chromium.zip" \
+          --binary "$RUNNER_TEMP/chrome-linux64/chrome" --driver "$RUNNER_TEMP/chromedriver-linux64/chromedriver"
+
+    - name: Smoke-test the unsigned Firefox XPI
+      shell: bash
+      run: |
+        version=$(node -p 'require("./manifest.json").version')
+        firefox=$(command -v firefox)
+        geckodriver=$(command -v geckodriver || true)
+        if [[ -z "$geckodriver" && -n "${GECKOWEBDRIVER:-}" ]]; then
+          geckodriver="$GECKOWEBDRIVER/geckodriver"
+        fi
+        test -x "$geckodriver"
+        python3 tools/smoke-package.py firefox "dist/lets-game-$version-firefox.xpi" \
+          --binary "$firefox" --driver "$geckodriver"

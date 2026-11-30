@@ -50,11 +50,24 @@
     ['#475569', '#455a64']
   ]);
 
-  function getAlternativeNames(currentName) {
-    const selected = typeof currentName === 'string'
-      ? currentName.trim().toLocaleLowerCase('en-GB')
-      : '';
-    return NAME_SUGGESTIONS.filter((name) => name.toLocaleLowerCase('en-GB') !== selected);
+  function teamNameKey(name) {
+    return typeof name === 'string' ? name.trim().toLocaleLowerCase('en-GB') : '';
+  }
+
+  function getAlternativeNames(currentName, takenNames = []) {
+    const taken = new Set(takenNames.map(teamNameKey));
+    taken.add(teamNameKey(currentName));
+    return NAME_SUGGESTIONS.filter((name) => !taken.has(teamNameKey(name)));
+  }
+
+  function getDuplicateTeamName(teams) {
+    const taken = new Set();
+    for (const { name } of teams) {
+      const key = teamNameKey(name);
+      if (taken.has(key)) return name;
+      taken.add(key);
+    }
+    return null;
   }
 
   function createDefaultState() {
@@ -66,7 +79,8 @@
     }));
     return {
       teams,
-      scores: Object.fromEntries(teams.map((team) => [team.id, 0]))
+      scores: Object.fromEntries(teams.map((team) => [team.id, 0])),
+      teamsRevision: 0
     };
   }
 
@@ -80,7 +94,10 @@
     if (!value || !Array.isArray(value.teams)) return createDefaultState();
 
     const seenIds = new Set();
-    const teams = value.teams.slice(0, MAX_TEAMS).map((rawTeam, index) => {
+    const rawTeams = value.teams.slice(0, MAX_TEAMS);
+    // Reserve explicit names first so filling a blank never clashes with a later team.
+    const takenNames = rawTeams.map((team) => team?.name);
+    const teams = rawTeams.map((rawTeam, index) => {
       const source = rawTeam && typeof rawTeam === 'object' ? rawTeam : {};
       let id = typeof source.id === 'string' && source.id.trim()
         ? source.id.trim()
@@ -88,10 +105,12 @@
       while (seenIds.has(id)) id = `${id}-${index + 1}`;
       seenIds.add(id);
 
-      const suggestedName = NAME_SUGGESTIONS[index % NAME_SUGGESTIONS.length];
-      const name = typeof source.name === 'string' && source.name.trim()
-        ? source.name.trim()
-        : suggestedName;
+      let name = typeof source.name === 'string' ? source.name.trim() : '';
+      if (!name) {
+        const available = getAlternativeNames('', takenNames);
+        name = available.find((suggestion) => suggestion === NAME_SUGGESTIONS[index]) || available[0];
+        takenNames.push(name);
+      }
       const emoji = LOGOS.some((logo) => logo.emoji === source.emoji)
         ? source.emoji
         : LOGOS[index % LOGOS.length].emoji;
@@ -106,7 +125,11 @@
       const score = previousScores[team.id];
       return [team.id, Number.isSafeInteger(score) ? score : 0];
     }));
-    return { teams, scores };
+    // Older saves have no revision; their first team edit advances it from zero.
+    const teamsRevision = Number.isSafeInteger(value.teamsRevision) && value.teamsRevision >= 0
+      ? value.teamsRevision
+      : 0;
+    return { teams, scores, teamsRevision };
   }
 
   function createPodium(teams, scores) {
@@ -151,6 +174,7 @@
     MAX_TEAMS,
     NAME_SUGGESTIONS,
     getAlternativeNames,
+    getDuplicateTeamName,
     LOGOS,
     COLORS,
     createDefaultState,

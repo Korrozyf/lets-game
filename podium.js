@@ -5,12 +5,16 @@
   const api = globalThis.browser || globalThis.chrome;
   const podium = document.querySelector('#podium');
   const replay = document.querySelector('#replayButton');
+  const status = document.querySelector('#podiumStatus');
   const medals = ['🥇', '🥈', '🥉'];
   const placeNames = ['First place', 'Second place', 'Third place'];
   const scoreFormatter = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
-  let state = Core.createDefaultState();
+  function setStatus(message, type = 'pending') {
+    status.dataset.type = type;
+    status.textContent = message;
+  }
 
-  function render() {
+  function render(state) {
     podium.replaceChildren();
     for (const place of Core.createPodium(state.teams, state.scores)) {
       const column = document.createElement('section');
@@ -61,25 +65,27 @@
   }
 
   replay.addEventListener('click', async () => {
+    if (replay.disabled || !window.confirm('Play again and reset all scores to zero? Your teams will be kept.')) return;
     replay.disabled = true;
+    setStatus('Resetting scores…');
     try {
-      const response = await api.runtime.sendMessage({
-        type: Core.MESSAGE_TYPES.startNewGame
-      });
-      if (!response?.ok) throw new Error(response?.error || 'Could not update game state.');
+      const response = await api.runtime.sendMessage({ type: Core.MESSAGE_TYPES.startNewGame });
+      if (!response?.ok || !response.state) throw new Error(response?.error || 'Could not confirm the reset.');
       window.location.assign('game.html');
     } catch (error) {
-      console.error('Could not start a new game', error);
+      console.error('Could not confirm the score reset', error);
+      setStatus('Could not confirm the reset. You are still on the podium. Check the scores or try again.', 'error');
       replay.disabled = false;
+      replay.focus();
     }
   });
 
   api.storage.local.get(Core.STORAGE_KEY).then((stored) => {
-    state = Core.normalizeState(stored[Core.STORAGE_KEY]);
-    render();
+    render(Core.normalizeState(stored[Core.STORAGE_KEY]));
+    replay.disabled = false;
+    setStatus('');
   }).catch((error) => {
     console.error('Could not load the podium', error);
-    state = { teams: [], scores: {} };
-    render();
+    setStatus('Could not load the podium. Reload this page to try again.', 'error');
   });
 })();

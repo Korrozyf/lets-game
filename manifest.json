@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Let's Game",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "Create teams, keep score, and celebrate on the podium.",
   "permissions": ["storage"],
   "background": {
